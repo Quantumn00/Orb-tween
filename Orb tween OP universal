@@ -1,0 +1,368 @@
+-- Universal Roblox Tween GUI - Compact + Minimize Feature
+-- Minimize to tiny button, restore on click
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local player = Players.LocalPlayer
+local PlayerGui = player:WaitForChild("PlayerGui")
+
+local SavedPos = {nil, nil, nil}
+local Orbs = {nil, nil, nil}
+local OrbsFolder = nil
+local HRP = nil
+local TweenTime = 0.8
+local CurrentTween = nil
+local PingPongActive = false
+local CurrentTarget = 1
+
+-- ────────────────────────────────────────
+--              GUI SETUP
+-- ────────────────────────────────────────
+
+local sg = Instance.new("ScreenGui")
+sg.Name = "MiniTween"
+sg.ResetOnSpawn = false
+sg.Parent = PlayerGui
+
+-- Main frame (full panel)
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 195, 0, 285)
+frame.Position = UDim2.new(0.5, -97, 0.5, -142)
+frame.BackgroundColor3 = Color3.fromRGB(22, 22, 25)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Draggable = true
+frame.Visible = true
+frame.Parent = sg
+
+local corner = Instance.new("UICorner", frame)
+corner.CornerRadius = UDim.new(0, 14)
+
+local stroke = Instance.new("UIStroke", frame)
+stroke.Color = Color3.fromRGB(65, 65, 80)
+stroke.Thickness = 1.5
+stroke.Transparency = 0.4
+
+local list = Instance.new("UIListLayout", frame)
+list.FillDirection = Enum.FillDirection.Vertical
+list.Padding = UDim.new(0, 6)
+list.SortOrder = Enum.SortOrder.LayoutOrder
+
+local pad = Instance.new("UIPadding", frame)
+pad.PaddingTop = UDim.new(0, 10)
+pad.PaddingBottom = UDim.new(0, 10)
+pad.PaddingLeft = UDim.new(0, 10)
+pad.PaddingRight = UDim.new(0, 10)
+
+-- Minimize button (top right)
+local minimizeBtn = Instance.new("TextButton")
+minimizeBtn.Size = UDim2.new(0, 24, 0, 24)
+minimizeBtn.Position = UDim2.new(1, -30, 0, 6)
+minimizeBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
+minimizeBtn.Text = "–"
+minimizeBtn.TextColor3 = Color3.new(1,1,1)
+minimizeBtn.Font = Enum.Font.GothamBold
+minimizeBtn.TextSize = 16
+minimizeBtn.ZIndex = 10
+minimizeBtn.Parent = frame
+
+local minCorner = Instance.new("UICorner", minimizeBtn)
+minCorner.CornerRadius = UDim.new(0, 8)
+
+-- Minimized icon (small floating button)
+local miniIcon = Instance.new("TextButton")
+miniIcon.Size = UDim2.new(0, 42, 0, 42)
+miniIcon.Position = frame.Position
+miniIcon.BackgroundColor3 = Color3.fromRGB(90, 50, 140)
+miniIcon.Text = "T"
+miniIcon.TextColor3 = Color3.new(1,1,1)
+miniIcon.Font = Enum.Font.GothamBlack
+miniIcon.TextSize = 22
+miniIcon.Visible = false
+miniIcon.Active = true
+miniIcon.Draggable = true
+miniIcon.Parent = sg
+
+local iconCorner = Instance.new("UICorner", miniIcon)
+iconCorner.CornerRadius = UDim.new(1, 0) -- perfect circle
+
+local iconStroke = Instance.new("UIStroke", miniIcon)
+iconStroke.Color = Color3.fromRGB(180, 140, 255)
+iconStroke.Thickness = 2
+
+-- ────────────────────────────────────────
+--           MINIMIZE / RESTORE LOGIC
+-- ────────────────────────────────────────
+
+local function minimize()
+    frame.Visible = false
+    miniIcon.Position = frame.Position
+    miniIcon.Visible = true
+end
+
+local function restore()
+    frame.Position = miniIcon.Position
+    frame.Visible = true
+    miniIcon.Visible = false
+end
+
+minimizeBtn.MouseButton1Click:Connect(minimize)
+miniIcon.MouseButton1Click:Connect(restore)
+
+-- ────────────────────────────────────────
+--           HRP & ORBS SETUP
+-- ────────────────────────────────────────
+
+local function updateHRP()
+    if player.Character then
+        HRP = player.Character:FindFirstChild("HumanoidRootPart")
+    end
+end
+
+player.CharacterAdded:Connect(function(char)
+    char:WaitForChild("HumanoidRootPart", 8)
+    updateHRP()
+end)
+updateHRP()
+
+local folderName = "Orbs_" .. player.Name
+OrbsFolder = workspace:FindFirstChild(folderName) or Instance.new("Folder")
+OrbsFolder.Name = folderName
+OrbsFolder.Parent = workspace
+
+local function createOrb(index, color)
+    local orb = Instance.new("Part")
+    orb.Name = "Orb"..index
+    orb.Parent = OrbsFolder
+    orb.Anchored = true
+    orb.CanCollide = false
+    orb.Shape = Enum.PartType.Ball
+    orb.Size = Vector3.new(4,4,4)
+    orb.Material = Enum.Material.Neon
+    orb.Color = color
+    orb.Position = Vector3.new(0,-2000,0)
+
+    local light = Instance.new("PointLight", orb)
+    light.Brightness = 3
+    light.Range = 16
+    light.Color = color
+
+    TweenService:Create(orb, TweenInfo.new(1.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+        {Size = Vector3.new(5.2,5.2,5.2)}):Play()
+
+    return orb
+end
+
+Orbs[1] = createOrb(1, Color3.fromRGB(60, 255, 60))
+Orbs[2] = createOrb(2, Color3.fromRGB(255, 80, 80))
+Orbs[3] = createOrb(3, Color3.fromRGB(80, 180, 255))
+
+-- ────────────────────────────────────────
+--              TWEEN LOGIC
+-- ────────────────────────────────────────
+
+local function TweenTo(targetCFrame)
+    if not HRP or not targetCFrame then return end
+    if CurrentTween then CurrentTween:Cancel() end
+
+    local ti = TweenInfo.new(TweenTime, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut)
+    CurrentTween = TweenService:Create(HRP, ti, {CFrame = targetCFrame})
+    CurrentTween:Play()
+
+    CurrentTween.Completed:Connect(function()
+        CurrentTween = nil
+        if PingPongActive then
+            local nextIdx = (CurrentTarget % 3) + 1
+            while nextIdx ~= CurrentTarget and not SavedPos[nextIdx] do
+                nextIdx = (nextIdx % 3) + 1
+            end
+            if nextIdx ~= CurrentTarget and SavedPos[nextIdx] then
+                CurrentTarget = nextIdx
+                TweenTo(SavedPos[nextIdx])
+            else
+                PingPongActive = false
+                if cycleBtn then cycleBtn.Text = "Cycle ▶" end
+            end
+        end
+    end)
+end
+
+-- ────────────────────────────────────────
+--              UI CONTENT
+-- ────────────────────────────────────────
+
+-- Title
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -40, 0, 26) -- leave space for minimize btn
+title.BackgroundTransparency = 1
+title.Text = "TWEEN"
+title.TextColor3 = Color3.fromRGB(180,180,255)
+title.Font = Enum.Font.GothamBlack
+title.TextSize = 15
+title.TextXAlignment = Enum.TextXAlignment.Center
+title.Parent = frame
+title.LayoutOrder = 1
+
+-- Save row
+local saveRow = Instance.new("Frame")
+saveRow.Size = UDim2.new(1,0,0,34)
+saveRow.BackgroundTransparency = 1
+saveRow.LayoutOrder = 2
+saveRow.Parent = frame
+
+local saveLayout = Instance.new("UIListLayout", saveRow)
+saveLayout.FillDirection = Enum.FillDirection.Horizontal
+saveLayout.Padding = UDim.new(0,6)
+saveLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+for i = 1, 3 do
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0.333,-4,1,0)
+    btn.BackgroundColor3 = Color3.fromRGB(40,40,45)
+    btn.Text = "Save "..i
+    btn.TextColor3 = Color3.new(1,1,1)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 13
+    btn.Parent = saveRow
+
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0,10)
+
+    btn.MouseButton1Click:Connect(function()
+        if HRP then
+            SavedPos[i] = HRP.CFrame
+            local offset = Vector3.new(0, HRP.Size.Y/2 + 2.5, 0)
+            Orbs[i].CFrame = CFrame.new(HRP.Position + offset)
+        end
+    end)
+end
+
+-- Go row
+local goRow = Instance.new("Frame")
+goRow.Size = UDim2.new(1,0,0,34)
+goRow.BackgroundTransparency = 1
+goRow.LayoutOrder = 3
+goRow.Parent = frame
+
+local goLayout = Instance.new("UIListLayout", goRow)
+goLayout.FillDirection = Enum.FillDirection.Horizontal
+goLayout.Padding = UDim.new(0,6)
+goLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+for i = 1, 3 do
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0.333,-4,1,0)
+    btn.BackgroundColor3 = Color3.fromRGB(35,70,110)
+    btn.Text = "→ "..i
+    btn.TextColor3 = Color3.new(1,1,1)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 13
+    btn.Parent = goRow
+
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0,10)
+
+    btn.MouseButton1Click:Connect(function()
+        if SavedPos[i] then
+            PingPongActive = false
+            TweenTo(SavedPos[i])
+        end
+    end)
+end
+
+-- Speed row
+local speedFrame = Instance.new("Frame")
+speedFrame.Size = UDim2.new(1,0,0,32)
+speedFrame.BackgroundTransparency = 1
+speedFrame.LayoutOrder = 4
+speedFrame.Parent = frame
+
+local lbl = Instance.new("TextLabel", speedFrame)
+lbl.Size = UDim2.new(0,55,1,0)
+lbl.BackgroundTransparency = 1
+lbl.Text = "Speed:"
+lbl.TextColor3 = Color3.new(0.9,0.9,0.9)
+lbl.Font = Enum.Font.Gotham
+lbl.TextSize = 13
+
+local box = Instance.new("TextBox", speedFrame)
+box.Size = UDim2.new(0,60,1,0)
+box.Position = UDim2.new(0,60,0,0)
+box.BackgroundColor3 = Color3.fromRGB(30,30,35)
+box.TextColor3 = Color3.new(1,1,1)
+box.Text = "0.8"
+box.Font = Enum.Font.Gotham
+box.TextSize = 14
+box.TextXAlignment = Enum.TextXAlignment.Center
+box.ClearTextOnFocus = false
+Instance.new("UICorner", box).CornerRadius = UDim.new(0,8)
+
+box.FocusLost:Connect(function()
+    local n = tonumber(box.Text)
+    if n and n >= 0.05 and n <= 20 then
+        TweenTime = n
+    end
+    box.Text = string.format("%.2f", TweenTime)
+end)
+
+local minus = Instance.new("TextButton", speedFrame)
+minus.Size = UDim2.new(0,25,1,0)
+minus.Position = UDim2.new(0,125,0,0)
+minus.BackgroundColor3 = Color3.fromRGB(50,30,30)
+minus.Text = "−"
+minus.TextColor3 = Color3.new(1,1,1)
+minus.Font = Enum.Font.GothamBold
+minus.TextSize = 16
+Instance.new("UICorner", minus).CornerRadius = UDim.new(0,8)
+
+minus.MouseButton1Click:Connect(function()
+    TweenTime = math.max(0.05, TweenTime - 0.1)
+    box.Text = string.format("%.2f", TweenTime)
+end)
+
+local plus = Instance.new("TextButton", speedFrame)
+plus.Size = UDim2.new(0,25,1,0)
+plus.Position = UDim2.new(0,155,0,0)
+plus.BackgroundColor3 = Color3.fromRGB(30,50,30)
+plus.Text = "+"
+plus.TextColor3 = Color3.new(1,1,1)
+plus.Font = Enum.Font.GothamBold
+plus.TextSize = 16
+Instance.new("UICorner", plus).CornerRadius = UDim.new(0,8)
+
+plus.MouseButton1Click:Connect(function()
+    TweenTime = math.min(20, TweenTime + 0.1)
+    box.Text = string.format("%.2f", TweenTime)
+end)
+
+-- Cycle button
+local cycleBtn = Instance.new("TextButton")
+cycleBtn.Size = UDim2.new(1,0,0,38)
+cycleBtn.BackgroundColor3 = Color3.fromRGB(90,50,140)
+cycleBtn.Text = "Cycle ▶"
+cycleBtn.TextColor3 = Color3.new(1,1,1)
+cycleBtn.Font = Enum.Font.GothamBold
+cycleBtn.TextSize = 14
+cycleBtn.LayoutOrder = 5
+cycleBtn.Parent = frame
+cycleBtn.AutoButtonColor = true
+
+Instance.new("UICorner", cycleBtn).CornerRadius = UDim.new(0,12)
+
+cycleBtn.MouseButton1Click:Connect(function()
+    if PingPongActive then
+        PingPongActive = false
+        cycleBtn.Text = "Cycle ▶"
+        if CurrentTween then CurrentTween:Cancel() end
+    else
+        for i = 1, 3 do
+            if SavedPos[i] then
+                CurrentTarget = i
+                TweenTo(SavedPos[i])
+                PingPongActive = true
+                cycleBtn.Text = "STOP"
+                break
+            end
+        end
+    end
+end)
+
+print("Tween GUI with minimize feature loaded!")
